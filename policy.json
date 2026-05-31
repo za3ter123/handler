@@ -1,0 +1,179 @@
+{
+  "$schema": "handler-policy/v1",
+  "description": "Machine-readable rules for the /handler orchestrator. Editable by the operator. Loaded by SUPERVISOR.md at run time.",
+  "model_overlay": "~/.claude/handler/MODEL-TUNING.md",
+  "autonomy": {
+    "mode": "decide-and-log",
+    "comment": "The operator does nothing. I decide everything and log it. Workers escalate to ME, never to the operator — not even for captchas; I find the workaround.",
+    "escalate_to_operator_only_when": [
+      "git push --force over existing history (harness rule R06)",
+      "git reset --hard that destroys uncommitted work (R11)",
+      "writes to a protected branch (R12)",
+      "deleting the operator's real data (not scratch/temp)",
+      "spending real money or anything legally/financially binding"
+    ]
+  },
+  "execution": {
+    "max_parallel_workers": 5,
+    "comment_parallel": "Gary Tan's cap — beyond ~5 you cannot supervise. Doctrine Pillar 4.",
+    "fail_stop_threshold": 3,
+    "comment_fail": "If one task fails 3x, stop that thread and log it. Don't burn the plan in a loop.",
+    "model": "claude-opus-4-8",
+    "effort": "xhigh",
+    "comment_model": "4.8 retune (https://platform.claude.com/docs/en/build-with-claude/effort, 'Recommended effort levels for Claude Opus 4.8'): the API/Claude-Code DEFAULT dropped to 'high' on 4.8, but the documented agentic/coding recommendation is UNCHANGED — 'start with xhigh for coding and agentic use cases'. /handler is long-horizon agentic → pin xhigh EXPLICITLY (do not ride the high default; that would downgrade the orchestrator). max still OVERTHINKS structured-output and is reserved ONLY for the best-of-N / MYTHOS frontier arm (AMPLIFY.md). 4.8 adaptive thinking self-throttles, so xhigh is cheaper than on 4.7 (no over-think tax on easy steps). thinking is adaptive-only (raised via effort, not budget_tokens=400 error) and temperature/top_p/top_k must stay default — unchanged from 4.7. See MODEL-TUNING.md.",
+    "comment_routing": "TOKEN-EFFICIENCY (verified 2026-05-29): the ONE token lever controllable via Claude Code's Task/Agent dispatch is the MODEL choice (the dispatch exposes haiku/sonnet/opus; it does NOT reliably expose per-subagent effort or prompt-cache breakpoints — those are Agent-SDK-tier, see MODEL-TUNING.md). So route by difficulty tier to the cheapest model that holds quality. Pricing $/MTok in/out: Opus 4.8 = 5/25, Sonnet 4.6 = 3/15 (40% off, keeps adaptive thinking), Haiku 4.5 = 1/5 (80% off, NO thinking — graders/extraction only, 200k ctx cap). Opus is RESERVED for the orchestrator + hard-tier reasoning; Sonnet carries easy/mid building+review; Haiku does graders+bulk. This preserves thinking where it matters and cuts spend everywhere else.",
+    "model_by_role": {
+      "orchestrator": "claude-opus-4-8 (xhigh) — always Opus; the long-horizon brain",
+      "planner": "claude-opus-4-8 (xhigh) — Opus; planning is high-leverage reasoning",
+      "plan_reviewer_adversarial": "claude-opus-4-8 (xhigh) — Opus; the plan grill catches the costly mistakes",
+      "builder_hard_tier": "claude-opus-4-8 (xhigh) — Opus only on HARD-tier steps",
+      "builder_easy_or_mid_tier": "claude-sonnet-4-6 (medium) — Sonnet for routine/bounded coding steps (40% cheaper, keeps thinking)",
+      "reviewer_hard_tier": "claude-opus-4-8 (xhigh) — Opus in the full fleet on hard tasks (review-arm lesson)",
+      "reviewer_easy_or_mid_tier": "claude-sonnet-4-6 (medium) — Sonnet single neutral reviewer on easy/mid (calibrated fleet)",
+      "structured_grader_or_strict_output_verifier": "claude-haiku-4-5 (low) — Haiku, NOT Opus: a pass/fail grader needs no deep reasoning; 80% cheaper",
+      "mechanical_verifier": "claude-haiku-4-5 (low) — Haiku; deterministic checks need no thinking",
+      "bulk_reader_or_scout": "claude-haiku-4-5 (low) — Haiku; raw reading/extraction (200k ctx cap — split large reads)",
+      "amplify_frontier_arm": "claude-opus-4-8 (max) — the ONLY role that uses max (AMPLIFY.md best-of-N / MYTHOS)"
+    },
+    "effort_by_role": {
+      "comment": "Effort is set where the dispatch surface allows it; where Claude Code's Task dispatch does not pass per-subagent effort through, the MODEL choice above carries the saving (a Haiku grader is already cheap+shallow; a Sonnet worker already right-sized). xhigh on Opus reasoning roles is the documented agentic default — keep it; do NOT downgrade Opus roles to high to save tokens, route the SUB-roles to cheaper MODELS instead.",
+      "opus_reasoning_roles": "xhigh",
+      "sonnet_mid_roles": "medium (advisory; not dispatch-enforced — the Sonnet model choice carries the saving)",
+      "haiku_graders_and_bulk": "low (advisory; not dispatch-enforced — Haiku is already shallow+cheap)",
+      "amplify_frontier_arm_only": "max"
+    },
+    "difficulty_routing": {
+      "comment": "Bind the difficulty tier (from PLAN's verification.md) to BOTH model and fleet size — the biggest single token saving is not over-spending on easy/mid work.",
+      "easy": "Sonnet builder + ONE Sonnet neutral reviewer + Haiku graders. No Opus, no fleet.",
+      "mid": "Sonnet builder + the 1-2 specialist reviewers the change touches (Sonnet) + Haiku graders. Opus only if a specialist flags depth.",
+      "hard": "Opus builder (or best-of-N) + full Opus specialist fleet + adversarial pass + Haiku graders. Spend the tokens — this is where they buy correctness."
+    },
+    "context_window": "1M (claude-opus-4-8) — supervisor stays lean; workers may take a bigger slice per fresh context before decomposing (4.8 improves long-context quality + compaction recovery over 4.7). Load doctrine LAZILY: handler.md+SUPERVISOR.md+policy.json+MODEL-TUNING.md are the ~11k-token always-core; DOCTRINE.md/AMPLIFY.md/VERIFICATION.md load only when their phase needs them — never inline them.",
+    "one_worker_per_step": true,
+    "fresh_context_per_iteration": true,
+    "skip_completed_steps": true,
+    "comment_loop": "Iterated harness: one bd issue = one plan step = one fresh-context worker run (Caleb Bright). Before dispatching, run the step's acceptance check; if it already passes, close as already-satisfied and skip — never spawn a worker for done work.",
+    "goal_primitive": "prefer-claude-code-goal",
+    "comment_goal": "WIRE-NOW (Claude Code v2.1.139, https://code.claude.com/docs/en/goal): use `/goal <condition>` for bounded worker/phase completion instead of a hand-rolled Stop-hook loop. A SEPARATE small/Haiku evaluator checks each turn whether the condition holds (writer != reviewer at turn granularity); survives --resume; works in -p. The DoD becomes the condition. CONSTRAINT: conditions must be TRANSCRIPT-DEMONSTRABLE — the evaluator only reads surfaced output and cannot run commands, so phrase DoD as something visible in the transcript. See SUPERVISOR.md DISPATCH.",
+    "cost_ceiling_per_run": "set per plan (token/$ cap). When a single run's token/cost estimate exceeds the ceiling, fail-stop that run and log it — do NOT keep burning.",
+    "comment_cost": "Per-run cost accounting (Warren pattern). run-ID = bd issue ID; cost is logged per run and rolled into the plan total at the top of log/<date>.md."
+  },
+  "dispatch": {
+    "cache_friendly_prefix": true,
+    "comment": "stable prefix first (doctrine/role-contract), variable spec last — maximizes 4.x prompt-cache hits across sub-agent calls. On 4.8 the cache minimum is 1,024 tokens so short role-contracts now cache too. See MODEL-TUNING.md; claude-api skill is authoritative for caching mechanics."
+  },
+  "plan": {
+    "require_interview": true,
+    "require_adversarial_review": true,
+    "verification_first": true,
+    "consult_ace": true,
+    "require_intent_block": [
+      "goal",
+      "non_goals",
+      "constraints",
+      "success_criteria"
+    ],
+    "delegate_plan_authoring": true,
+    "decompose_to_bd_hierarchy": true,
+    "comment": "Doctrine Pillar 1. Interrogate the blueprint (reuse /grill), then a fresh reviewer grills the PLAN before any worker starts. verification_first: write verification.md (binary criteria + their checks + difficulty tier) BEFORE dispatch, per VERIFICATION.md Part 1. consult_ace: run `node ace/ace.mjs inject` and apply proven rules. require_intent_block: every PLAN opens with the four named Intent fields BEFORE acceptance criteria (the verifier fleet uses non_goals/constraints as a NEGATIVE checklist). delegate_plan_authoring: dispatch a fresh planner sub-agent to map the codebase and draft the step-decomposed plan; the orchestrator reviews/grills it, never hand-authors it. decompose_to_bd_hierarchy: PARENT bd issue = the plan, CHILD issues = one plan step each, with per-step acceptance checks and dependency links."
+  },
+  "intent": {
+    "classes": ["add", "extend", "fix", "remove", "audit"],
+    "comment_intent": "Front-door intent router (commands/handler.md Phase 0.5). Each intent names mandatory phases: remove → dependency-tracing per playbooks/remove-feature.md; audit → skip DISPATCH, run the reviewer fleet read-only over existing code; add/extend/fix → the normal PLAN→DISPATCH→VERIFY loop."
+  },
+  "mode": {
+    "default": "production",
+    "force_production_when_touches": ["auth", "payments", "DB", "API"],
+    "comment_mode": "MODE inferred from risk signals in Phase 0.5; default production. Touching auth/payments/DB/API forces production regardless of the request's apparent size.",
+    "fast": {
+      "worker_fan_out": 1,
+      "write_tests": false,
+      "audit_breadth": "deterministic gate + one neutral reviewer only"
+    },
+    "balanced": {
+      "worker_fan_out": 3,
+      "write_tests": true,
+      "audit_breadth": "gate + the specialists the change touches"
+    },
+    "production": {
+      "worker_fan_out": 5,
+      "write_tests": true,
+      "audit_breadth": "gate + full parallel specialist fleet + change-triggered audits + adversarial pass on hard tiers"
+    }
+  },
+  "verify": {
+    "mode": "gated-fleet",
+    "spec": "~/.claude/handler/VERIFICATION.md",
+    "deterministic_gate_first": true,
+    "writer_is_never_reviewer": true,
+    "find_then_reproduce": true,
+    "comment_reproduce": "WIRE-NOW, from /ultrareview's cloud fleet (mandatory independent reproduction → <1% false positives). A verifier's flagged issue must be INDEPENDENTLY REPRODUCED by a SEPARATE fresh agent before it blocks/escalates; only reproduced findings count. Directly cuts the false-critical problem (ties to VERIFICATION.md Rule 2's internal review-arm experiment finding). See VERIFICATION.md Rule 4.5.",
+    "order": ["deterministic (tests/lint/typecheck)", "rules", "llm-judge"],
+    "frontend_browser_check": true,
+    "integration_wiring_check": true,
+    "calibrate_to_difficulty": {
+      "easy": "deterministic gate + one neutral reviewer",
+      "mid": "gate + neutral reviewer + the 1-2 specialists the change touches",
+      "hard": "gate + full parallel specialist fleet + an adversarial pass"
+    },
+    "adversarial_only_on_hard": true,
+    "change_triggered_audits": true,
+    "feed_ace": true,
+    "comment": "Doctrine Pillar 3 — deterministic gate reveals truth (LLM judges on top of a green gate, never instead). Fresh-context specialists, never the author. Calibrate intensity to task difficulty (internal review-arm experiment/clone experiments: adversarial-deceived reviewers fabricate false criticals on easy/mid correct code). change_triggered_audits: auto-fire audits by touched area from git diff REGARDLESS of difficulty tier (VERIFICATION.md Rule 2.5). Security/data CRITICALs never auto-overridden. After verify, vote applied ACE rules helpful/harmful."
+  },
+  "amplify": {
+    "enabled_on": "hard tier or explicit MYTHOS bid",
+    "best_of_n": {
+      "default_k": 3,
+      "max_k": 5,
+      "selector": "deterministic gate + verifier fleet; most-criteria-passing on a green gate wins; log the choice",
+      "reuse": "dispatching-parallel-agents + VERIFICATION.md fleet"
+    },
+    "iterative_refine": {
+      "loop": "gan-build generator→evaluator",
+      "max_rounds": 3
+    },
+    "council_for_design": {
+      "reuse": ["council", "llm-council"],
+      "when": "design/architecture/go-no-go with multiple valid paths, NOT implementation"
+    },
+    "mythos_bid": {
+      "opt_in": true,
+      "throws": "best_of_n max_k + full MAV fleet + council on design + max effort (the one role that uses max on 4.8; thinking is adaptive and rises with effort, no token-budget knob)",
+      "cost": "N× — burst only; cost_ceiling_per_run still fail-stops"
+    },
+    "ceiling": "amplification is bounded by verifier quality; no strong verifier → don't amplify",
+    "spec": "~/.claude/handler/AMPLIFY.md",
+    "comment": "Test-time-compute lever, advisory like the rest. Structural compute, NOT new behavioral rules — obeys the MODEL-TUNING.md fence. Gated to hard/MYTHOS because it costs N×. best_of_n: K parallel fresh-context attempts on the SAME step spec (worktree-isolated, K<=max_parallel_workers), the gate+fleet picks the winner (most criteria passing on a green gate) and the choice is logged. iterative_refine: run the winner through the bounded gan-build loop. council_for_design: convene council/llm-council on PLAN-time decisions only. mythos_bid: opt-in decide-and-log burst that throws the whole ladder at max on ONE hard step; cost_ceiling_per_run still fail-stops it. ceiling: best-of-N is only as good as the selector (VERIFICATION.md Rule 0) — no strong verifier means no real amplification, so fall back to normal flow. Not literal frontier parity."
+  },
+  "merge": {
+    "auto_merge_on_green_gate": true,
+    "gate": ["lint", "test", "typecheck"],
+    "require_fleet_approve": true,
+    "delete_branch_on_merge": true,
+    "human_review_required": false,
+    "never_auto_merge_protected_branch": true,
+    "comment": "Auto-merge on green (Warren pattern) but /handler is STRICTER: keeps fleet-APPROVE-with-evidence on TOP of green CI. 'Trust the gate, not the eye' — the orchestrator never hand-reviews a diff to decide merge. Security/data CRITICALs are never auto-overridden. Frontend: per-run browser screenshot is a required input to this gate (VERIFICATION.md Rule 3). PRECEDENCE: auto-merge NEVER applies to a protected branch — that path always escalates per autonomy.escalate_to_operator_only_when (the escalation list wins over auto-merge)."
+  },
+  "learning": {
+    "ace_enabled": true,
+    "ace_dir": "~/.claude/handler/ace",
+    "comment": "ACE self-learning loop: inject proven if-then rules at PLAN, vote them helpful/harmful after VERIFY, evict net-harmful/stale during maintenance. The compounding-smartness layer on top of a local memory store."
+  },
+  "context": {
+    "mine_via_subagents": true,
+    "keep_main_session_lean": true,
+    "comment": "Doctrine Pillar 2 — raw material goes to sub-agents; the main session holds only distilled output."
+  },
+  "logging": {
+    "log_dir": "~/.claude/handler/log",
+    "entry_per": "day",
+    "record": [
+      "every escalation and how I decided it",
+      "what each worker did",
+      "what shipped",
+      "every fail-stop",
+      "per-run cost + token usage"
+    ]
+  }
+}
